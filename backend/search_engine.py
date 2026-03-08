@@ -1,374 +1,365 @@
 import re
-import math
 import logging
-from collections import Counter
+import requests
 from ddgs import DDGS
 
 logger = logging.getLogger(__name__)
 
+WIKI_API = "https://en.wikipedia.org/w/api.php"
+WIKI_HEADERS = {"User-Agent": "ShurikenBladeBeta/1.0 (search engine)"}
+
+
+def _fix_ddg_concat(text, query=""):
+    """Fix word concatenation from DuckDuckGo bold-tag stripping.
+    
+    DuckDuckGo wraps query terms in <b> tags. When stripped,
+    'Elon <b>Musk</b>was born' becomes 'Elon Muskwas born'.
+    This function re-inserts the missing spaces.
+    """
+    if not query or not text:
+        return text
+
+    stops = {'the', 'and', 'for', 'are', 'was', 'were', 'who', 'what',
+             'how', 'why', 'is', 'it', 'in', 'on', 'at', 'to', 'of', 'a', 'an'}
+    terms = [w for w in re.findall(r'\b\w+\b', query) if len(w) >= 3 and w.lower() not in stops]
+
+    for term in terms:
+        esc = re.escape(term)
+        if len(term) >= 4:
+            # Aggressive: split even inside compound tokens
+            text = re.sub(rf'(?<=[a-z]){esc}', rf' {term}', text, flags=re.I)
+            text = re.sub(rf'{esc}(?=[a-z])', rf'{term} ', text, flags=re.I)
+        else:
+            # Conservative: use word boundaries for short terms
+            text = re.sub(rf'\b{esc}([a-z])', rf'{term} \1', text, flags=re.I)
+            text = re.sub(rf'([a-z]){esc}\b', rf'\1 {term}', text, flags=re.I)
+
+    return text
+
+
+def _clean(text, query=""):
+    """Conservative text cleaning with optional query-aware concat fix."""
+    if not text:
+        return ""
+    text = re.sub(r'<[^>]+>', ' ', text)
+    text = re.sub(r'\[\w{1,3}\]', '', text)
+    text = re.sub(r'/[^/]{2,20}/\s*[A-Z]+-[a-z]+;?\s*', '', text)
+    text = re.sub(r'\d+\s*(?:days?|hours?|weeks?|months?|years?)\s*ago\s*[\u00b7\-\u2013\u2014]\s*', '', text)
+    text = re.sub(r'\u00b7', '. ', text)
+    text = re.sub(r'([a-z])([A-Z])', r'\1 \2', text)
+    text = re.sub(r'([.!?,;:])([A-Za-z])', r'\1 \2', text)
+    text = re.sub(r'(\w)\(', r'\1 (', text)
+
+    # Fix common function-word concatenation from DDG tag stripping
+    # These pairs are safe: they never appear inside real English words
+    _STUCK_PAIRS = [
+        ('wasthe', 'was the'), ('isthe', 'is the'), ('ofthe', 'of the'),
+        ('inthe', 'in the'), ('onthe', 'on the'), ('atthe', 'at the'),
+        ('tothe', 'to the'), ('andthe', 'and the'), ('forthe', 'for the'),
+        ('bythe', 'by the'), ('asthe', 'as the'), ('alsothe', 'also the'),
+        ('alreadythe', 'already the'), ('beingthe', 'being the'),
+        ('becamethe', 'became the'), ('ofbeing', 'of being'),
+        ('alsoknown', 'also known'), ('wasalso', 'was also'),
+        ('isalso', 'is also'), ('wasone', 'was one'), ('isone', 'is one'),
+        ('thatthe', 'that the'), ('whenthe', 'when the'),
+        ('fromthe', 'from the'), ('withthe', 'with the'),
+        ('afterthe', 'after the'), ('beforethe', 'before the'),
+    ]
+    for stuck, fix in _STUCK_PAIRS:
+        text = re.sub(stuck, fix, text, flags=re.I)
+
+    text = re.sub(r'\s+', ' ', text).strip()
+    if query:
+        text = _fix_ddg_concat(text, query)
+    text = re.sub(r'\s+', ' ', text).strip()
+    return text
+
+
+def _sentence_quality(s):
+    """Rate how clean a sentence is. 0-1 scale."""
+    if not s or len(s.split()) < 4:
+        return 0
+    score = 1.0
+
+    # Penalize long tokens (likely concatenation artifacts)
+    for token in s.split():
+        tlen = len(token)
+        if tlen > 20:
+            score -= 0.5
+        elif tlen > 15 and '-' not in token:
+            score -= 0.3
+
+    # Penalize trailing ellipsis
+    if s.rstrip().endswith('...') or s.rstrip().endswith('\u2026'):
+        score -= 0.5
+
+    # Penalize questions (usually not good summary material)
+    if s.strip().endswith('?'):
+        score -= 0.4
+
+    # Penalize date-prefixed snippets ("March 16, 2022 - ...")
+    if re.match(r'^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\w*\s+\d', s):
+        score -= 0.5
+
+    # Penalize navigation/spam noise
+    noise = ['sign up', 'subscribe', 'cookie', 'privacy', 'log in', 'advertisement',
+             'click here', 'read more', 'learn more', 'buy now', 'about results for',
+             'explore more', 'documentation and marketing', 'from the available',
+             'terms of service', 'accept cookies', 'our website']
+    sl = s.lower()
+    for n in noise:
+        if n in sl:
+            return 0
+
+    return max(0, score)
+
+
+def _split_sentences(text, query=""):
+    text = _clean(text, query)
+    text = re.sub(r'\b(Mr|Mrs|Ms|Dr|Prof|Jr|Sr|vs|etc|inc|ltd|co|St)\.',
+                  r'\1##ABR##', text, flags=re.I)
+    parts = re.split(r'(?<=[.!?])\s+', text)
+    return [p.replace('##ABR##', '.').strip()
+            for p in parts
+            if p.replace('##ABR##', '.').strip() and len(p.split()) >= 4]
+
+
+def _important_words(query):
+    stops = {'the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been',
+             'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would',
+             'could', 'should', 'to', 'of', 'in', 'for', 'on', 'with',
+             'at', 'by', 'from', 'up', 'about', 'what', 'who', 'how',
+             'when', 'where', 'why', 'which', 'that', 'this', 'it', 'its',
+             'i', 'me', 'my', 'we', 'you', 'he', 'she', 'they', 'them',
+             'their', 'and', 'or', 'but', 'not', 'no', 'if', 'so',
+             'tell', 'find', 'show', 'define', 'explain', 'describe'}
+    return [w for w in re.findall(r'\b\w+\b', query.lower())
+            if w not in stops and len(w) > 1]
+
+
+def _jaccard(a, b):
+    sa, sb = set(a.lower().split()), set(b.lower().split())
+    if not sa or not sb:
+        return 0
+    return len(sa & sb) / len(sa | sb)
+
+
+def _wiki_search_title(query):
+    """Search Wikipedia for the best matching article title."""
+    try:
+        resp = requests.get(WIKI_API, params={
+            'action': 'query', 'list': 'search', 'srsearch': query,
+            'srlimit': 3, 'format': 'json',
+        }, headers=WIKI_HEADERS, timeout=4)
+        if resp.status_code == 200:
+            results = resp.json().get('query', {}).get('search', [])
+            if results:
+                return results[0].get('title', '')
+    except Exception:
+        pass
+    return None
+
+
+def _wiki_extract(title):
+    """Get clean plaintext extract from Wikipedia."""
+    try:
+        resp = requests.get(WIKI_API, params={
+            'action': 'query', 'titles': title, 'prop': 'extracts',
+            'exintro': 1, 'explaintext': 1, 'format': 'json',
+        }, headers=WIKI_HEADERS, timeout=4)
+        if resp.status_code == 200:
+            pages = resp.json().get('query', {}).get('pages', {})
+            for pid, page in pages.items():
+                extract = page.get('extract', '')
+                if extract and len(extract) > 30:
+                    return extract
+    except Exception:
+        pass
+    return None
+
 
 class SearchEngine:
-    """DuckDuckGo search with smart extractive summarization."""
-
-    # Query type patterns for adaptive summarization
-    QUERY_TYPES = {
-        'who': re.compile(r'^who\b', re.I),
-        'what': re.compile(r'^what\b', re.I),
-        'when': re.compile(r'^when\b', re.I),
-        'where': re.compile(r'^where\b', re.I),
-        'how': re.compile(r'^how\b', re.I),
-        'why': re.compile(r'^why\b', re.I),
-        'define': re.compile(r'^(define|definition|meaning)\b', re.I),
-        'compare': re.compile(r'\b(vs|versus|compared?\s+to|difference\s+between)\b', re.I),
-    }
-
-    NOISE_PATTERNS = [
-        re.compile(p, re.I) for p in [
-            r'About \d+[\d,]* results',
-            r'^\d+\s*\.{2,}',
-            r'\bRead more\b', r'\bLearn more\b', r'\bClick here\b',
-            r'\bSign up\b', r'\bSubscribe\b', r'\bLog in\b',
-            r'\bRelated searches\b', r'\bSee also\b',
-            r'\bExplore \w+.{0,10}remark',
-            r'^\w+ results for\b',
-            r'\bCookies?\b.{0,30}\bprivacy\b',
-            r'\bAdvertisement\b', r'\bSponsored\b',
-            r'\bShare this\b', r'\bFollow us\b',
-            r'^\.{3,}', r'^\d+$',
-        ]
-    ]
+    """DuckDuckGo search + Wikipedia extracts for smart summarization."""
 
     def search(self, query, max_results=10):
-        """Search DuckDuckGo and return cleaned results using HTML parsing."""
         try:
-            # First try the HTML endpoint for cleaner text
-            results = self._search_html(query, max_results)
-            if results:
-                return results
-            # Fallback to ddgs library
-            results = list(DDGS().text(query, max_results=max_results))
-            for r in results:
-                r['body'] = self._fix_ddg_spacing(r.get('body', ''))
-            return results
+            return list(DDGS().text(query, max_results=max_results))
         except Exception as e:
             logger.error(f"Search error: {e}")
             return []
 
-    def _search_html(self, query, max_results=10):
-        """Search DuckDuckGo HTML endpoint for properly spaced text."""
-        import requests
-        from bs4 import BeautifulSoup
-        try:
-            resp = requests.get(
-                "https://html.duckduckgo.com/html/",
-                params={"q": query},
-                headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"},
-                timeout=8,
-            )
-            if resp.status_code != 200:
-                return []
-            soup = BeautifulSoup(resp.text, 'lxml')
-            results = []
-            for item in soup.select('.result'):
-                title_el = item.select_one('.result__a')
-                snippet_el = item.select_one('.result__snippet')
-                link_el = item.select_one('.result__url')
-                if not title_el or not snippet_el:
-                    continue
-                title = title_el.get_text(separator=' ').strip()
-                # Get snippet HTML, replace bold tags with spaces, then extract text
-                snippet_html = str(snippet_el)
-                snippet_html = re.sub(r'</?b>', ' ', snippet_html)
-                snippet_html = re.sub(r'</?strong>', ' ', snippet_html)
-                snippet_html = re.sub(r'</?em>', ' ', snippet_html)
-                from bs4 import BeautifulSoup as BS
-                body = BS(snippet_html, 'lxml').get_text().strip()
-                href = ''
-                if link_el:
-                    href = link_el.get('href', '') or link_el.get_text(strip=True)
-                elif title_el.get('href'):
-                    href = title_el.get('href', '')
-                # Clean up DDG redirect URLs
-                if 'uddg=' in href:
-                    import urllib.parse
-                    parsed = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
-                    href = parsed.get('uddg', [href])[0]
-                if title and body:
-                    body = self._fix_word_spacing(body)
-                    results.append({
-                        'title': title,
-                        'body': re.sub(r'\s+', ' ', body),
-                        'href': href,
-                    })
-                if len(results) >= max_results:
-                    break
-            return results
-        except Exception as e:
-            logger.error(f"HTML search fallback: {e}")
-            return []
+    def summarize(self, query, results):
+        if not results:
+            return "I couldn't find relevant information for your query."
 
-    def _fix_ddg_spacing(self, text):
-        """Fix DuckDuckGo's stripped-bold spacing issues."""
-        text = re.sub(r'<[^>]+>', ' ', text)
-        text = re.sub(r'\[\w{1,3}\]', '', text)
-        text = self._fix_word_spacing(text)
-        return text
+        subject = self._extract_subject(query)
+        keywords = _important_words(query)
 
-    def _fix_word_spacing(self, text):
-        """Fix concatenated words from stripped HTML bold tags."""
-        # Add space between lowercase→uppercase: "MuskWas" → "Musk Was"
-        text = re.sub(r'([a-z])([A-Z])', r'\1 \2', text)
-        # Add space after punctuation followed by letter: "Africa.Musk" → "Africa. Musk"
-        text = re.sub(r'([.!?,;:])([A-Za-z])', r'\1 \2', text)
-        # Add space before punctuation preceded by letter and followed by uppercase
-        text = re.sub(r'([a-z])\.([A-Z])', r'\1. \2', text)
-        # Fix "word,word" → "word, word"
-        text = re.sub(r'(\w),(\w)', r'\1, \2', text)
-        # Collapse spaces
-        text = re.sub(r'\s+', ' ', text).strip()
-        return text
+        # STRATEGY 1: Try Wikipedia for clean, authoritative text
+        wiki_text, wiki_title = self._get_wiki_answer(subject, query)
 
-    def _detect_query_type(self, query):
-        """Detect what type of question the user is asking."""
-        for qtype, pattern in self.QUERY_TYPES.items():
-            if pattern.search(query):
-                return qtype
-        return 'general'
+        # If wiki text is short, try using the top DDG result title as a wiki search
+        if (not wiki_text or len(_split_sentences(wiki_text)) < 3) and results:
+            alt_title = results[0].get('title', '').split(' - ')[0].split(' | ')[0].strip()
+            if alt_title and alt_title != wiki_title:
+                alt_text, _ = self._get_wiki_answer(alt_title, alt_title)
+                if alt_text and len(_split_sentences(alt_text)) > len(_split_sentences(wiki_text or '')):
+                    wiki_text = alt_text
+                    wiki_title = alt_title
+
+        # Build augmented query for concat fixing (include wiki title entity)
+        aug_query = query
+        if wiki_title:
+            aug_query = f"{query} {wiki_title}"
+
+        # STRATEGY 2: Extract best DDG sentences as supplement
+        ddg_sentences = self._best_ddg_sentences(results, keywords, subject, aug_query)
+
+        # BUILD: Combine wiki + DDG into coherent answer
+        return self._build_answer(wiki_text, ddg_sentences, subject)
 
     def _extract_subject(self, query):
-        """Extract the main subject/entity from a query."""
-        # Remove question words and common verbs
         cleaned = re.sub(
-            r'^(who|what|when|where|how|why|is|are|was|were|do|does|did|can|tell me about|define|explain)\s+',
-            '', query.lower()
+            r'^(who|what|when|where|how|why|is|are|was|were|do|does|did|can|'
+            r'tell me about|define|explain|describe|the meaning of)\s+',
+            '', query.lower(),
         ).strip()
-        cleaned = re.sub(r'\?$', '', cleaned).strip()
-        return cleaned
+        return re.sub(r'[?.]$', '', cleaned).strip()
 
-    def summarize(self, query, results):
-        """Create an intelligent, coherent summary from search results."""
-        if not results:
-            return "I couldn't find any relevant information for your query."
+    def _get_wiki_answer(self, subject, full_query):
+        """Try Wikipedia for a clean answer. Returns (text, title)."""
+        title = _wiki_search_title(subject)
+        if not title:
+            title = _wiki_search_title(full_query)
+        if not title:
+            return None, None
 
-        query_type = self._detect_query_type(query)
-        subject = self._extract_subject(query)
-        query_words = self._important_words(query)
+        extract = _wiki_extract(title)
+        if not extract:
+            return None, title
 
-        # Collect and score all sentences
-        all_sentences = []
-        for idx, result in enumerate(results):
-            body = result.get('body', '')
-            title = result.get('title', '')
-            sentences = self._split_sentences(body)
-            for pos, sent in enumerate(sentences):
-                wc = len(sent.split())
-                if wc >= 5:
-                    all_sentences.append({
-                        'text': sent,
-                        'source_idx': idx,
-                        'position': pos,
-                        'title': title,
-                        'url': result.get('href', ''),
-                    })
+        extract = _wiki_extract(title)
+        if not extract:
+            return None
 
-        if not all_sentences:
-            texts = [r.get('body', '') for r in results[:3] if r.get('body')]
-            return ' '.join(texts) if texts else "No detailed information found."
+        # Clean up pronunciation guides and phonetic notations
+        extract = re.sub(r'\([^)]*pronunciation[^)]*\)', '', extract, flags=re.I)
+        extract = re.sub(r'\(.*?/[^)]+/.*?\)', '', extract)
+        extract = re.sub(r'\(\s*[A-Z]+-[a-z]+;[^)]*\)', '', extract)
+        extract = re.sub(r'\([^)]*[A-Z]{2,}-[^)]+\)', '', extract)  # (FOH-tə-SINTH...)
+        extract = re.sub(r'\(\s*\)', '', extract)
+        extract = re.sub(r'\s+', ' ', extract).strip()
 
-        # Score
-        self._score_sentences(all_sentences, query_words, query_type, subject)
+        sentences = _split_sentences(extract)
+        good = [s for s in sentences if _sentence_quality(s) > 0.5]
+        if good:
+            return ' '.join(good[:4]), title
+        return None, title
+
+    def _best_ddg_sentences(self, results, keywords, subject, query=""):
+        """Extract the cleanest, most relevant sentences from DDG results."""
+        candidates = []
+        for idx, r in enumerate(results):
+            body = r.get('body', '')
+            for sent in _split_sentences(body, query):
+                quality = _sentence_quality(sent)
+                if quality < 0.5:
+                    continue
+
+                sl = sent.lower()
+                relevance = sum(1.0 for kw in keywords if kw in sl)
+                for sw in subject.lower().split():
+                    if len(sw) > 2 and sw in sl:
+                        relevance += 1.5
+
+                authority = max(0, (10 - idx)) * 0.15
+
+                candidates.append({
+                    'text': sent,
+                    'source': idx,
+                    'score': relevance + authority + quality,
+                    'quality': quality,
+                })
+
+        candidates.sort(key=lambda x: x['score'], reverse=True)
 
         # Deduplicate
-        unique = self._deduplicate(all_sentences)
-
-        # Select top 4-6 for conciseness
-        top = unique[:5]
-
-        # Re-order for coherence
-        top.sort(key=lambda s: (s['source_idx'], s['position']))
-
-        return self._build_summary(top, query, query_type, subject)
-
-    # ---- internal helpers ----
-
-    def _clean_text(self, text):
-        """Remove date prefixes, timestamps, and noise from text."""
-        text = re.sub(r'^(?:\w+ \d{1,2},?\s*\d{4}\s*[-\u2013]\s*)', '', text)
-        text = re.sub(r'^(?:\d+ (?:days?|hours?|minutes?|weeks?|months?) ago\s*[-\u2013]\s*)', '', text)
-        text = re.sub(r'(?:\w+ \d{1,2},?\s*\d{4}\s*[-\u2013]\s*)', '', text)
-        text = re.sub(r'(?:\d+ (?:days?|hours?|minutes?|weeks?|months?) ago\s*[-\u2013]\s*)', '', text)
-        text = re.sub(r'\d+\s*(?:days?|hours?|weeks?|months?)\s*ago\s*[·\-\u2013]\s*', '', text)
-        text = re.sub(r'^(?:Updated|Published|Posted|Written|By)\s*:\s*', '', text, flags=re.IGNORECASE)
-        # Remove pronunciation guides /ˈiːlɒn/ EE-lon
-        text = re.sub(r'/[^/]+/\s*[A-Z]+-[a-z]+;?\s*', '', text)
-        text = re.sub(r'\([^)]{0,40}pronunciation[^)]*\)', '', text, flags=re.IGNORECASE)
-        text = re.sub(r'\[\w{1,3}\]', '', text)
-        text = re.sub(r'<[^>]+>', ' ', text)
-        text = re.sub(r'\s+', ' ', text).strip()
-        # Fix concatenated words
-        text = re.sub(r'([a-z])([A-Z])', r'\1 \2', text)
-        text = re.sub(r'([.!?,;:])([A-Za-z])', r'\1 \2', text)
-        text = re.sub(r'(\w),(\w)', r'\1, \2', text)
-        text = re.sub(r'\s+', ' ', text).strip()
-        return text
-
-    def _split_sentences(self, text):
-        """Split text into sentences, respecting abbreviations."""
-        text = self._clean_text(text)
-        text = re.sub(
-            r'\b(Mr|Mrs|Ms|Dr|Prof|Jr|Sr|vs|etc|inc|ltd|co|approx|dept|avg|est|govt)\.',
-            r'\1<ABBR>', text, flags=re.IGNORECASE
-        )
-        parts = re.split(r'(?<=[.!?])\s+', text)
-        return [p.replace('<ABBR>', '.').strip() for p in parts if p.strip()]
-
-    def _important_words(self, query):
-        """Extract meaningful words from the query."""
-        stops = {
-            'the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been',
-            'being', 'have', 'has', 'had', 'do', 'does', 'did', 'will',
-            'would', 'could', 'should', 'may', 'might', 'can', 'shall',
-            'to', 'of', 'in', 'for', 'on', 'with', 'at', 'by', 'from',
-            'up', 'about', 'into', 'over', 'after', 'what', 'who', 'how',
-            'when', 'where', 'why', 'which', 'that', 'this', 'these',
-            'those', 'it', 'its', 'i', 'me', 'my', 'we', 'our', 'you',
-            'your', 'he', 'she', 'they', 'them', 'their', 'and', 'or',
-            'but', 'not', 'no', 'if', 'so', 'tell', 'find', 'show',
-            'define', 'explain', 'describe', 'meaning',
-        }
-        words = re.findall(r'\b\w+\b', query.lower())
-        return [w for w in words if w not in stops and len(w) > 1]
-
-    def _score_sentences(self, sentences, query_words, query_type, subject):
-        """Score each sentence by relevance using query-adaptive TF-IDF."""
-        doc_freq = Counter()
-        for s in sentences:
-            for w in set(s['text'].lower().split()):
-                doc_freq[w] += 1
-        total = len(sentences) or 1
-
-        subject_words = set(subject.lower().split())
-
-        for s in sentences:
-            text_lower = s['text'].lower()
-            text_words = set(text_lower.split())
-            score = 0.0
-
-            # Query-word overlap with IDF
-            for qw in query_words:
-                if qw in text_lower:
-                    idf = math.log(total / (1 + doc_freq.get(qw, 0)))
-                    score += 1 + idf
-                    if qw in text_words:
-                        score += 0.5
-
-            # Subject presence bonus
-            subject_overlap = len(subject_words & text_words)
-            if subject_overlap > 0:
-                score += subject_overlap * 1.5
-
-            # Position bonus
-            score += max(0, (10 - s['source_idx'])) * 0.25
-
-            # Length preference
-            wc = len(s['text'].split())
-            if 12 <= wc <= 35:
-                score += 1.5
-            elif 8 <= wc < 12:
-                score += 0.8
-            elif wc > 35:
-                score += 0.3
-
-            # Information density
-            if re.search(r'\b\d{4}\b', s['text']):
-                score += 0.5
-            if re.search(r'\d', s['text']):
-                score += 0.2
-
-            # Query-type specific bonuses
-            if query_type == 'who':
-                if re.search(r'\b(born|founded|known|famous|created|invented|discovered)\b', text_lower):
-                    score += 2.0
-            elif query_type == 'when':
-                if re.search(r'\b\d{4}\b|\b\d{1,2}\s+\w+\s+\d{4}\b', s['text']):
-                    score += 2.0
-            elif query_type == 'where':
-                if re.search(r'\b(located|situated|found|city|country|state|region)\b', text_lower):
-                    score += 2.0
-            elif query_type == 'define':
-                if re.search(r'\b(is\s+a|refers\s+to|defined\s+as|means|term\s+for)\b', text_lower):
-                    score += 2.5
-            elif query_type == 'how':
-                if re.search(r'\b(by|through|using|process|step|method|way)\b', text_lower):
-                    score += 1.5
-
-            # Penalize noise
-            if s['text'].strip().endswith('?'):
-                score -= 2.0
-            if wc < 5:
-                score -= 3.0
-            for pat in self.NOISE_PATTERNS:
-                if pat.search(s['text']):
-                    score -= 10.0
-                    break
-
-            # Penalize promotional/clickbait
-            if re.search(r'\b(buy|sale|discount|offer|free trial|sign up)\b', text_lower):
-                score -= 5.0
-
-            s['score'] = score
-
-        sentences.sort(key=lambda s: s['score'], reverse=True)
-
-    def _deduplicate(self, sentences, threshold=0.5):
-        """Remove near-duplicate sentences using Jaccard similarity."""
         kept = []
-        for s in sentences:
-            s_words = set(s['text'].lower().split())
-            duplicate = False
+        for c in candidates:
+            if len(kept) >= 5:
+                break
+            is_dup = False
             for k in kept:
-                k_words = set(k['text'].lower().split())
-                if not s_words or not k_words:
-                    continue
-                intersection = len(s_words & k_words)
-                union = len(s_words | k_words)
-                if union > 0 and intersection / union > threshold:
-                    duplicate = True
+                if _jaccard(c['text'], k['text']) > 0.3:
+                    is_dup = True
                     break
-            if not duplicate:
-                kept.append(s)
+                if ' '.join(c['text'].lower().split()[:5]) == ' '.join(k['text'].lower().split()[:5]):
+                    is_dup = True
+                    break
+            if not is_dup:
+                kept.append(c)
+
         return kept
 
-    def _build_summary(self, sentences, query, query_type, subject):
-        """Build a clean, coherent summary paragraph."""
+    def _build_answer(self, wiki_text, ddg_sentences, subject):
+        """Combine sources into a coherent answer."""
         parts = []
-        for s in sentences:
-            text = self._clean_text(s['text'].strip())
-            if not text or len(text.split()) < 4:
-                continue
-            text = re.sub(r'^(And|But|Also|However|Moreover|Furthermore)\s+', '', text)
-            if text and text[-1] not in '.!?':
-                text += '.'
-            if text:
-                text = text[0].upper() + text[1:]
-            parts.append(text)
+
+        # Wiki text is our foundation (clean, authoritative)
+        if wiki_text:
+            wiki_sents = _split_sentences(wiki_text)
+            for ws in wiki_sents[:4]:
+                if _sentence_quality(ws) > 0.5:
+                    parts.append(ws)
+
+        # Only supplement with DDG if wiki didn't give us enough
+        if len(parts) < 3:
+            ddg_added = 0
+            for ds in ddg_sentences:
+                if ddg_added >= 2 or len(parts) >= 5:
+                    break
+                if ds['quality'] < 0.7:
+                    continue
+                is_dup = False
+                for existing in parts:
+                    if _jaccard(ds['text'], existing) > 0.25:
+                        is_dup = True
+                        break
+                if not is_dup:
+                    parts.append(ds['text'])
+                    ddg_added += 1
 
         if not parts:
-            return "I found results but couldn't extract a clear summary. Check the sources below."
+            # Fallback: just use the best DDG sentences with relaxed quality
+            for ds in ddg_sentences[:3]:
+                if ds['quality'] > 0.5:
+                    parts.append(ds['text'])
+            if not parts:
+                return "I found results but couldn't build a clear summary. Check the sources below."
 
-        return ' '.join(parts)
+        # Polish
+        final = []
+        for p in parts:
+            p = p.strip()
+            if not p:
+                continue
+            if p[-1] not in '.!?':
+                p += '.'
+            p = p[0].upper() + p[1:]
+            final.append(p)
 
-    def get_sources(self, results, max_sources=6):
-        """Format results as citation sources."""
-        sources = []
+        return ' '.join(final)
+
+    def get_sources(self, results, query="", max_sources=6):
         seen = set()
+        sources = []
         for r in results[:max_sources]:
             url = r.get('href', '')
             if url and url not in seen:
                 seen.add(url)
                 sources.append({
-                    'title': r.get('title', 'Source'),
+                    'title': _clean(r.get('title', 'Source'), query),
                     'url': url,
-                    'snippet': (r.get('body', '') or '')[:160],
+                    'snippet': _clean(r.get('body', '') or '', query)[:140],
                 })
         return sources

@@ -29,7 +29,10 @@ MATH_PATTERNS = [
 ]
 
 GREETING_PATTERNS = [
-    r'^(hi|hello|hey|howdy|sup|yo|good\s+morning|good\s+afternoon|good\s+evening|greetings|hola|whats\s+up|what\'?s\s+up)[\s!?.]*$',
+    r'^(hi|hello|hey|howdy|sup|yo|good\s+morning|good\s+afternoon|good\s+evening|greetings|hola)[\s!?.]*$',
+    r'^(whats?\s+up|what\'?s\s+up|wassup|wazzup|wsg)[\s!?.]*$',
+    r'^(hey|hi|hello|yo)\s+(there|whats?\s+up|what\'?s\s+up|how\s+are\s+you|how\'?s\s+it\s+going|how\s+r\s+u|sup)[\s!?.]*$',
+    r'^(hey|hi|hello|yo)\s+(bro|dude|fam|man|buddy)[\s!?.]*$',
 ]
 
 IDENTITY_PATTERNS = [

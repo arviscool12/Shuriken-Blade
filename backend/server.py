@@ -142,7 +142,7 @@ async def chat(request: ChatRequest):
 
         if results:
             summary = search_engine.summarize(translated, results)
-            sources = search_engine.get_sources(results)
+            sources = search_engine.get_sources(results, query=translated)
             source_models = [Source(**s) for s in sources]
             thinking += f" | Found {len(results)} results"
             response = ChatResponse(

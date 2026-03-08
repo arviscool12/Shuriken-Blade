@@ -1,37 +1,38 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { ArrowUp, Menu, Calculator, Search } from 'lucide-react';
+import { ArrowUp, Menu, Search, Calculator, Zap, Globe } from 'lucide-react';
 import { ShurikenLogo } from './ShurikenLogo';
 import { MessageBubble, LoadingBubble } from './MessageBubble';
 import { Button } from '../components/ui/button';
 import { ScrollArea } from '../components/ui/scroll-area';
 
 const SUGGESTIONS = [
-  { icon: Search, text: "What is quantum computing?" },
+  { icon: Globe, text: "What is quantum computing?" },
   { icon: Calculator, text: "Solve x^2 - 5x + 6 = 0" },
   { icon: Search, text: "Who invented the internet?" },
-  { icon: Calculator, text: "Find the y-intercept of y = 3x + 7" },
+  { icon: Zap, text: "Derivative of x^3 + 2x" },
 ];
 
 const EmptyState = ({ onSuggestionClick }) => (
-  <div className="flex flex-col items-center justify-center h-full px-4 animate-fade-in-up">
-    <ShurikenLogo size={56} className="mb-5" />
+  <div className="flex flex-col items-center justify-center h-full px-4 animate-fade-in-up select-none">
+    <ShurikenLogo size={48} className="mb-4" />
     <h1
       data-testid="welcome-title"
-      className="text-3xl md:text-4xl font-bold text-slate-50 font-['Outfit'] tracking-tight"
+      className="text-2xl sm:text-3xl font-bold text-slate-50 font-['Outfit'] tracking-tight"
     >
       Shuriken
     </h1>
-    <p className="text-xs text-slate-500 font-mono mt-1 mb-10 tracking-widest uppercase">Blade Beta</p>
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-md">
+    <p className="text-[10px] text-slate-600 font-mono mt-1 mb-12 tracking-[0.25em] uppercase">Blade Beta</p>
+
+    <div className="w-full max-w-md space-y-2">
       {SUGGESTIONS.map((s, i) => (
         <button
           key={i}
           data-testid={`suggestion-${i}`}
           onClick={() => onSuggestionClick(s.text)}
-          className="flex items-center gap-2 px-3.5 py-3 rounded-xl bg-slate-900/40 border border-slate-800/60 hover:border-slate-600 text-left text-[13px] text-slate-400 hover:text-slate-200 transition-all duration-150"
+          className="w-full flex items-center gap-3 px-4 py-3 rounded-xl bg-slate-900/30 border border-slate-800/40 hover:border-slate-600/50 hover:bg-slate-800/30 text-left text-[13px] text-slate-400 hover:text-slate-200 transition-all duration-150"
         >
-          <s.icon size={13} className="text-blue-500/70 shrink-0" />
-          <span className="truncate">{s.text}</span>
+          <s.icon size={14} className="text-blue-500/50 shrink-0" />
+          <span>{s.text}</span>
         </button>
       ))}
     </div>
@@ -45,7 +46,6 @@ export const ChatInterface = ({
   onToggleSidebar,
 }) => {
   const [input, setInput] = useState('');
-  const scrollRef = useRef(null);
   const textareaRef = useRef(null);
   const messagesEndRef = useRef(null);
 
@@ -56,7 +56,7 @@ export const ChatInterface = ({
   useEffect(() => {
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
-      textareaRef.current.style.height = Math.min(textareaRef.current.scrollHeight, 200) + 'px';
+      textareaRef.current.style.height = Math.min(textareaRef.current.scrollHeight, 180) + 'px';
     }
   }, [input]);
 
@@ -75,31 +75,27 @@ export const ChatInterface = ({
     }
   };
 
-  const handleSuggestion = (text) => {
-    onSendMessage(text);
-  };
-
   const hasMessages = messages.length > 0;
 
   return (
     <div className="flex-1 flex flex-col relative bg-[#020617] h-full">
-      {/* Minimal top bar — mobile only */}
-      <div className="flex items-center px-4 py-2.5 md:hidden">
+      {/* Mobile menu */}
+      <div className="flex items-center px-4 py-2 md:hidden">
         <Button
           data-testid="toggle-sidebar-btn"
           variant="ghost"
           size="icon"
-          className="h-8 w-8 text-slate-400 hover:text-white hover:bg-slate-800"
+          className="h-8 w-8 text-slate-500 hover:text-white hover:bg-slate-800"
           onClick={onToggleSidebar}
         >
           <Menu size={18} />
         </Button>
       </div>
 
-      {/* Messages */}
+      {/* Chat area */}
       {hasMessages ? (
-        <ScrollArea className="flex-1" ref={scrollRef}>
-          <div className="max-w-2xl mx-auto px-4 sm:px-6 py-8 space-y-7">
+        <ScrollArea className="flex-1">
+          <div className="max-w-2xl mx-auto px-4 sm:px-6 py-6 space-y-8">
             {messages.map((msg, i) => (
               <MessageBubble key={msg.id || i} message={msg} index={i} />
             ))}
@@ -109,16 +105,16 @@ export const ChatInterface = ({
         </ScrollArea>
       ) : (
         <div className="flex-1 flex items-center justify-center">
-          <EmptyState onSuggestionClick={handleSuggestion} />
+          <EmptyState onSuggestionClick={(text) => onSendMessage(text)} />
         </div>
       )}
 
-      {/* Input */}
-      <div className="bg-gradient-to-t from-[#020617] via-[#020617] to-transparent pt-6 pb-4 px-4">
+      {/* Input bar */}
+      <div className="bg-gradient-to-t from-[#020617] via-[#020617]/95 to-transparent pt-4 pb-3 px-4">
         <div className="max-w-2xl mx-auto">
           <div
             data-testid="chat-input-container"
-            className="input-glow flex items-end gap-2 bg-slate-900/60 backdrop-blur-sm border border-slate-700/60 rounded-2xl px-4 py-2.5 transition-all"
+            className="input-glow flex items-end gap-2 bg-slate-900/50 backdrop-blur border border-slate-700/50 rounded-2xl px-4 py-2 transition-all"
           >
             <textarea
               ref={textareaRef}
@@ -128,19 +124,19 @@ export const ChatInterface = ({
               onKeyDown={handleKeyDown}
               placeholder="Ask anything..."
               rows={1}
-              className="auto-textarea flex-1 bg-transparent text-slate-200 placeholder:text-slate-500 text-sm outline-none py-1 leading-relaxed"
+              className="auto-textarea flex-1 bg-transparent text-slate-200 placeholder:text-slate-500 text-[14px] outline-none py-1.5 leading-relaxed"
             />
             <button
               data-testid="send-button"
               onClick={handleSend}
               disabled={!input.trim() || isLoading}
-              className="shrink-0 h-8 w-8 flex items-center justify-center bg-blue-600 hover:bg-blue-500 disabled:bg-slate-700 disabled:text-slate-500 text-white rounded-xl transition-all duration-150"
+              className="shrink-0 h-8 w-8 flex items-center justify-center bg-blue-600 hover:bg-blue-500 disabled:bg-slate-800 disabled:text-slate-600 text-white rounded-xl transition-all duration-150"
             >
               <ArrowUp size={16} strokeWidth={2.5} />
             </button>
           </div>
-          <p className="text-[10px] text-slate-600 text-center mt-2.5 font-mono tracking-wide">
-            Powered by DuckDuckGo search + SymPy math engine
+          <p className="text-[9px] text-slate-700 text-center mt-2 font-mono tracking-wider">
+            SEARCH + MATH ENGINE &mdash; NO AI API
           </p>
         </div>
       </div>
