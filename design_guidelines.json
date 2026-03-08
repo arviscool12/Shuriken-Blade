@@ -1,0 +1,132 @@
+{
+  "project_name": "Shuriken (Blade Beta)",
+  "design_philosophy": {
+    "core_identity": "The Digital Katana",
+    "vibe": "Precision, Stealth, Speed, Intelligence",
+    "principles": [
+      "Sharpness over Softness: Use tight border radii (rounded-sm or rounded-none) and 1px borders.",
+      "Deep Navy Monochrome: The interface should feel like a cockpit at night. No bright white backgrounds.",
+      "Data Density: Information should be compact but legible. Use monospace for data/math.",
+      "Motion as Feedback: Fast, cutting transitions (150ms). No slow fades."
+    ]
+  },
+  "typography": {
+    "font_family": {
+      "heading": "Outfit, sans-serif",
+      "body": "DM Sans, sans-serif",
+      "mono": "JetBrains Mono, monospace"
+    },
+    "scale": {
+      "h1": "text-4xl md:text-5xl font-bold tracking-tight",
+      "h2": "text-3xl font-semibold tracking-tight",
+      "h3": "text-2xl font-semibold",
+      "body": "text-base leading-relaxed",
+      "small": "text-sm text-slate-400",
+      "mono_lg": "text-lg font-mono",
+      "mono_base": "text-sm font-mono"
+    },
+    "weights": {
+      "regular": 400,
+      "medium": 500,
+      "bold": 700
+    }
+  },
+  "colors": {
+    "palette": {
+      "background": {
+        "default": "#020617",
+        "paper": "#0f172a",
+        "subtle": "#1e293b"
+      },
+      "text": {
+        "primary": "#f8fafc",
+        "secondary": "#94a3b8",
+        "muted": "#64748b"
+      },
+      "primary": {
+        "main": "#3b82f6",
+        "hover": "#2563eb",
+        "active": "#1d4ed8"
+      },
+      "accent": {
+        "blade": "#0ea5e9",
+        "danger": "#ef4444",
+        "success": "#10b981",
+        "warning": "#f59e0b"
+      },
+      "border": {
+        "default": "#1e293b",
+        "active": "#334155"
+      }
+    },
+    "gradients": {
+      "subtle_glow": "linear-gradient(to bottom right, #0f172a, #020617)",
+      "blade_sheen": "linear-gradient(90deg, transparent, rgba(59, 130, 246, 0.1), transparent)"
+    }
+  },
+  "components": {
+    "buttons": {
+      "primary": "bg-blue-600 hover:bg-blue-700 text-white rounded-sm font-medium px-4 py-2 transition-all duration-150 shadow-[0_0_10px_rgba(59,130,246,0.3)] hover:shadow-[0_0_15px_rgba(59,130,246,0.5)]",
+      "secondary": "bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-sm font-medium px-4 py-2 border border-slate-700",
+      "ghost": "hover:bg-slate-800/50 text-slate-400 hover:text-slate-100 rounded-sm px-3 py-1.5 transition-colors",
+      "icon": "p-2 rounded-sm hover:bg-slate-800 text-slate-400 hover:text-white transition-colors"
+    },
+    "inputs": {
+      "search_bar": "bg-slate-900/50 border border-slate-700 focus:border-blue-500/50 text-slate-100 placeholder:text-slate-500 rounded-sm px-4 py-3 w-full shadow-inner backdrop-blur-sm transition-all focus:ring-1 focus:ring-blue-500/20",
+      "chat_input": "bg-slate-900 border border-slate-700 rounded-lg p-3 shadow-lg focus-within:border-blue-500/50 transition-colors"
+    },
+    "cards": {
+      "base": "bg-slate-900/40 border border-slate-800 rounded-md p-4 backdrop-blur-sm",
+      "result": "hover:bg-slate-800/40 transition-colors border-b border-slate-800/50 last:border-0 p-4",
+      "math_step": "bg-slate-950 border-l-2 border-blue-500 pl-4 py-2 my-2 font-mono text-sm"
+    },
+    "badges": {
+      "source": "bg-slate-800 text-xs text-slate-400 px-2 py-0.5 rounded-sm border border-slate-700 font-mono",
+      "tag": "bg-blue-900/20 text-blue-400 text-xs px-2 py-0.5 rounded-sm border border-blue-900/30"
+    }
+  },
+  "layout_strategies": {
+    "app_container": "h-screen w-full bg-slate-950 flex overflow-hidden text-slate-50",
+    "sidebar": "w-64 bg-slate-900 border-r border-slate-800 flex flex-col hidden md:flex",
+    "main_stage": "flex-1 flex flex-col relative bg-[#020617]",
+    "chat_area": "flex-1 overflow-y-auto p-4 md:p-8 space-y-6 scroll-smooth",
+    "input_area": "absolute bottom-0 left-0 right-0 bg-gradient-to-t from-slate-950 via-slate-950 to-transparent p-4 pb-8",
+    "grid_system": "grid grid-cols-1 md:grid-cols-12 gap-4"
+  },
+  "visual_enhancers": {
+    "shadows": {
+      "glow": "0 0 20px -5px rgba(59, 130, 246, 0.15)",
+      "sharp": "0 1px 2px 0 rgba(0, 0, 0, 0.5)"
+    },
+    "borders": {
+      "subtle": "1px solid rgba(148, 163, 184, 0.1)",
+      "highlight": "1px solid rgba(59, 130, 246, 0.3)"
+    },
+    "glass": "backdrop-filter backdrop-blur-md bg-slate-900/70"
+  },
+  "images": {
+    "logo": {
+      "concept": "Abstract Shuriken / Geometric Star",
+      "implementation": "Use Lucide React 'Crosshair' or 'Sparkles' rotated 45deg, or a custom SVG path of a 4-point star.",
+      "color": "text-blue-500"
+    },
+    "background_hero": "https://images.unsplash.com/photo-1759159347914-88541fa4bd14?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2ODh8MHwxfHNlYXJjaHwzfHxhYnN0cmFjdCUyMGRhcmslMjBibHVlJTIwZ2VvbWV0cmljJTIwY3J5c3RhbCUyMHRlY2hub2xvZ3l8ZW58MHx8fHwxNzcyOTg5NzcyfDA&ixlib=rb-4.1.0&q=85",
+    "empty_state": "Use the background_hero with low opacity (10%) and grayscale filter as a texture behind the main search."
+  },
+  "instructions_to_main_agent": {
+    "1": "Install 'lucide-react' for icons immediately.",
+    "2": "Install 'katex' or 'react-latex-next' for math rendering.",
+    "3": "Configure Tailwind with the custom slate-950 palette provided in colors section.",
+    "4": "Ensure the Chat Interface does NOT look like a generic dashboard. It must look like a conversation stream (User right, AI left).",
+    "5": "Implement the 'Source Citations' as small clickable numbers [1] that scroll to a reference list at the bottom of the answer.",
+    "6": "Use the 'math_step' card style for the calculator breakdown. It must be monospaced.",
+    "7": "Do NOT use purple or violet. If you need a secondary color, use Teal-500 or Cyan-500, but Blue-500 is primary.",
+    "8": "The sidebar should be collapsible on mobile."
+  },
+  "UNIVERSAL_GUIDELINES": {
+    "animations": "Use 'framer-motion' for message entrance. Initial render: opacity 0 -> 1, y 10 -> 0.",
+    "accessibility": "Ensure all text inputs have aria-labels. Contrast ratio for Blue-500 on Slate-950 is good, but use Blue-400 for text if needed.",
+    "testing": "Add data-testid to: search-input, send-button, math-step, citation-link, chat-message.",
+    "theme": "Force DARK MODE. There is no light mode for this 'Blade' beta."
+  }
+}
